@@ -9,6 +9,8 @@ interface Message {
   fileUrl?: string
   fileName?: string
   fileNames?: string[]
+  imageUrl?: string // Base64 image data URL
+  uploadedImages?: string[] // Base64 image data URLs for uploaded images
 }
 
 export default function ChatInterface() {
@@ -99,25 +101,44 @@ export default function ChatInterface() {
   const handleSend = async () => {
     if (!input.trim() && uploadedFiles.length === 0) return
 
+    // Prepare uploaded images for display
+    const uploadedImageUrls: string[] = []
+    for (const file of uploadedFiles) {
+      if (file.type.startsWith('image/')) {
+        const reader = new FileReader()
+        const imageUrl = await new Promise<string>((resolve) => {
+          reader.onload = (e) => resolve(e.target?.result as string)
+          reader.readAsDataURL(file)
+        })
+        uploadedImageUrls.push(imageUrl)
+      }
+    }
+
     const userMessage: Message = {
       id: Date.now().toString(),
       role: 'user',
-      content: input,
+      content: input || 'Generate image',
+      uploadedImages: uploadedImageUrls.length > 0 ? uploadedImageUrls : undefined,
+      fileNames: uploadedFiles.map(f => f.name),
     }
     setMessages((prev) => [...prev, userMessage])
+    const currentInput = input
     setInput('')
     setIsLoading(true)
 
     try {
-      const response = await fetch('/api/chat', {
+      // Send to API with all files (images, PDFs, etc.)
+      const formData = new FormData()
+      formData.append('message', currentInput || 'Generate an image')
+      
+      // Add all uploaded files (images, PDFs, and other supported formats)
+      for (const file of uploadedFiles) {
+        formData.append('files', file)
+      }
+
+      const response = await fetch('/api/generate-image', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          message: input,
-          history: messages,
-        }),
+        body: formData,
       })
 
       if (response.ok) {
@@ -125,16 +146,34 @@ export default function ChatInterface() {
         const assistantMessage: Message = {
           id: (Date.now() + 1).toString(),
           role: 'assistant',
-          content: data.response,
+          content: data.text || (data.image ? 'Image generated successfully' : 'Response received'),
+          imageUrl: data.image ? `data:image/png;base64,${data.image}` : undefined,
         }
         setMessages((prev) => [...prev, assistantMessage])
+        setUploadedFiles([])
+        if (fileInputRef.current) {
+          fileInputRef.current.value = ''
+        }
       } else {
-        const errorData = await response.json()
-        alert(errorData.error || 'Failed to get response')
+        const errorData = await response.json().catch(() => ({ error: 'Unknown error occurred' }))
+        const errorMessage = errorData.error || 'Failed to generate image'
+        
+        // Show error as a message in the chat
+        const errorMsg: Message = {
+          id: (Date.now() + 1).toString(),
+          role: 'assistant',
+          content: `❌ Error: ${errorMessage}`,
+        }
+        setMessages((prev) => [...prev, errorMsg])
       }
-    } catch (error) {
-      console.error('Chat error:', error)
-      alert('Failed to send message')
+    } catch (error: any) {
+      console.error('Image generation error:', error)
+      const errorMsg: Message = {
+        id: (Date.now() + 1).toString(),
+        role: 'assistant',
+        content: '❌ Error: Failed to generate image. Please try again.',
+      }
+      setMessages((prev) => [...prev, errorMsg])
     } finally {
       setIsLoading(false)
     }
@@ -170,10 +209,10 @@ export default function ChatInterface() {
         }}
       >
         <h1 style={{ fontSize: '24px', fontWeight: '600', marginBottom: '4px' }}>
-          AI Chat Assistant
+          Gemini Multimodal Chat
         </h1>
         <p style={{ fontSize: '14px', opacity: 0.9 }}>
-          Chat with AI and upload files
+          Chat with Gemini - Upload images, PDFs, or generate images from text
         </p>
       </div>
 
@@ -196,7 +235,7 @@ export default function ChatInterface() {
               marginTop: '40px',
             }}
           >
-            <p>Start a conversation or upload a file to begin</p>
+            <p>Upload files (images, PDFs) or describe what you want to generate</p>
           </div>
         )}
         {messages.map((message) => (
@@ -220,6 +259,31 @@ export default function ChatInterface() {
                 wordWrap: 'break-word',
               }}
             >
+              {/* Show uploaded images in user messages */}
+              {message.uploadedImages && message.uploadedImages.length > 0 && (
+                <div
+                  style={{
+                    marginBottom: '8px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '8px',
+                  }}
+                >
+                  {message.uploadedImages.map((imgUrl, idx) => (
+                    <img
+                      key={idx}
+                      src={imgUrl}
+                      alt={`Uploaded ${idx + 1}`}
+                      style={{
+                        maxWidth: '100%',
+                        maxHeight: '200px',
+                        borderRadius: '8px',
+                        objectFit: 'contain',
+                      }}
+                    />
+                  ))}
+                </div>
+              )}
               {(message.fileName || message.fileNames) && (
                 <div
                   style={{
@@ -239,7 +303,27 @@ export default function ChatInterface() {
                   ))}
                 </div>
               )}
-              <div style={{ whiteSpace: 'pre-wrap' }}>{message.content}</div>
+              {message.content && (
+                <div style={{ whiteSpace: 'pre-wrap', marginBottom: message.imageUrl ? '8px' : '0' }}>
+                  {message.content}
+                </div>
+              )}
+              {/* Show generated image in assistant messages */}
+              {message.imageUrl && (
+                <div style={{ marginTop: '8px' }}>
+                  <img
+                    src={message.imageUrl}
+                    alt="Generated"
+                    style={{
+                      maxWidth: '100%',
+                      maxHeight: '400px',
+                      borderRadius: '8px',
+                      objectFit: 'contain',
+                      border: '1px solid rgba(0, 0, 0, 0.1)',
+                    }}
+                  />
+                </div>
+              )}
             </div>
           </div>
         ))}
@@ -279,6 +363,7 @@ export default function ChatInterface() {
               ref={fileInputRef}
               type="file"
               multiple
+              accept="image/*,.pdf"
               onChange={handleFileSelect}
               style={{ display: 'none' }}
               id="file-upload"
@@ -338,7 +423,9 @@ export default function ChatInterface() {
                     fontSize: '12px',
                   }}
                 >
-                  <span style={{ color: '#6b7280' }}>{file.name}</span>
+                  <span style={{ color: '#6b7280' }}>
+                    {file.type === 'application/pdf' ? '📄' : file.type.startsWith('image/') ? '🖼️' : '📎'} {file.name}
+                  </span>
                   <button
                     onClick={() => removeFile(index)}
                     style={{
@@ -367,7 +454,7 @@ export default function ChatInterface() {
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyPress={handleKeyPress}
-            placeholder="Type your message..."
+            placeholder="Type your message or describe what you want..."
             style={{
               flex: 1,
               padding: '12px 16px',

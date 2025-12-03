@@ -12,30 +12,21 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    // For demo purposes, we'll just return file info
-    // In a real app, you would upload to a storage service like:
-    // - Vercel Blob Storage
-    // - AWS S3
-    // - Cloudinary
-    // - etc.
+    // Convert file to base64 for use with Gemini API
+    const arrayBuffer = await file.arrayBuffer()
+    const buffer = Buffer.from(arrayBuffer)
+    const base64 = buffer.toString('base64')
 
     const fileInfo = {
       name: file.name,
       size: file.size,
       type: file.type,
+      base64: base64, // Return base64 for direct use with Gemini
     }
 
-    // In a production app, you would:
-    // 1. Upload the file to storage
-    // 2. Get the URL
-    // 3. Return the URL
-    // For now, we'll return a placeholder URL
-    const url = `/uploads/${Date.now()}-${file.name}`
-
     return NextResponse.json({
-      url,
       ...fileInfo,
-      message: 'File uploaded successfully (demo mode)',
+      message: 'File uploaded successfully',
     })
   } catch (error) {
     console.error('Upload API error:', error)
